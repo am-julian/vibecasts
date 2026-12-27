@@ -22,7 +22,9 @@ There is no paid voice service and no server. One Python file does the work, and
     ## Sources
     - [Where a fact came from](https://example.com)
 
-Sources go in the show notes and are not read aloud. `python build.py --check your-scripts` validates scripts without recording.
+Sources go in the show notes and are not read aloud.
+
+Already have the audio? Put a finished MP3 next to the script with the same name (`episode.md` + `episode.mp3`) and the build uses it as-is instead of recording, whether it came from other voices or a microphone. The script still provides the title, summary, date and sources. `python build.py --check your-scripts` validates scripts without recording.
 Put a square `cover.jpg` in the scripts folder to give the feed its art.
 
 ## Try it locally

@@ -4,6 +4,8 @@ Usage: python build.py [folder], default examples/. The folder can hold its own 
 Add --check to only validate the scripts.
 Without R2 settings it writes to ./out, for a local test. With them it uploads to R2.
 Only episodes whose text changed are recorded again.
+If a finished MP3 sits next to a script with the same name (episode.md + episode.mp3),
+it is used as-is instead of recording: bring your own audio, from any voices or a microphone.
 """
 import datetime as dt, email.utils, hashlib, html, json, os, pathlib, re, subprocess, sys
 import xml.etree.ElementTree as ET
@@ -161,9 +163,18 @@ def main():
     for path in sorted(SRC.glob("*.md")):
         ep = parse(path); mk = f"{TOKEN}/{ep['slug']}.json"
         old = store.get(mk); m = json.loads(old) if old else None
+        audio = path.with_suffix(".mp3")
+        if audio.exists():  # bring your own audio: a finished MP3 next to the script wins
+            ep["hash"] = hashlib.sha256(audio.read_bytes()).hexdigest()[:12]
         if not m or m["hash"] != ep["hash"]:
-            print("Recording", ep["slug"], flush=True)
-            tmp = ROOT / "episode.tmp.mp3"; secs = record(ep, tmp); data = tmp.read_bytes(); tmp.unlink()
+            if audio.exists():
+                print("Using", audio.name, flush=True)
+                data = audio.read_bytes()
+                secs = round(float(subprocess.check_output(["ffprobe", "-v", "error", "-show_entries",
+                    "format=duration", "-of", "csv=p=0", str(audio)])))
+            else:
+                print("Recording", ep["slug"], flush=True)
+                tmp = ROOT / "episode.tmp.mp3"; secs = record(ep, tmp); data = tmp.read_bytes(); tmp.unlink()
             m = {"hash": ep["hash"], "key": f"{TOKEN}/{ep['slug']}-{ep['hash']}.mp3", "bytes": len(data), "seconds": secs}
             store.put(m["key"], data, "audio/mpeg"); store.put(mk, json.dumps(m).encode(), "application/json")
         done.append((ep, m))
