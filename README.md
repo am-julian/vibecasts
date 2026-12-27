@@ -1,5 +1,7 @@
 # Vibecasts
 
+<img src="cover.jpg" width="320" alt="Vibecasts cover art: a waveform on graph paper with one bar highlighted">
+
 Write a two-host script, get a podcast episode in your own private feed.
 
     script.md  ->  Kokoro (open-source voices)  ->  MP3 with chapters  ->  Cloudflare R2  ->  RSS  ->  Overcast
@@ -16,6 +18,12 @@ There is no paid voice service and no server. One Python file does the work, and
     THEO: A line.
     NORA: Another line.
     [pause 2]
+
+    ## Sources
+    - [Where a fact came from](https://example.com)
+
+Sources go in the show notes and are not read aloud. `python build.py --check your-scripts` validates scripts without recording.
+Put a square `cover.jpg` in the scripts folder to give the feed its art.
 
 ## Try it locally
 

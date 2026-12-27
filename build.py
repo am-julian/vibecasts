@@ -1,17 +1,19 @@
 """Turn a folder of scripts into MP3s plus a private RSS feed.
 
 Usage: python build.py [folder], default examples/. The folder can hold its own pronunciations.json.
+Add --check to only validate the scripts.
 Without R2 settings it writes to ./out, for a local test. With them it uploads to R2.
 Only episodes whose text changed are recorded again.
 """
-import datetime as dt, email.utils, hashlib, json, os, pathlib, re, subprocess, sys
+import datetime as dt, email.utils, hashlib, html, json, os, pathlib, re, subprocess, sys
 import xml.etree.ElementTree as ET
 
 ROOT = pathlib.Path(__file__).parent
 CACHE = ROOT / ".cache"
 VOICES = {"THEO": "am_michael", "NORA": "af_heart"}
 SPEED, RATE = 1.05, 24000
-SRC = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else ROOT / "examples")
+ARGS = [a for a in sys.argv[1:] if a != "--check"]
+SRC = pathlib.Path(ARGS[0] if ARGS else ROOT / "examples")
 SAY = {}
 for f in (ROOT / "pronunciations.json", SRC / "pronunciations.json"):
     if f.exists():
@@ -22,15 +24,24 @@ TOKEN = E("FEED_TOKEN") or "local-test"
 
 
 def parse(path):
-    """Header lines, a blank line, then '## Chapter', 'NAME: line' or '[pause 2]'."""
+    """Header lines, a blank line, then '## Chapter', 'NAME: line' or '[pause 2]'.
+
+    A last '## Sources' section of '- [Title](https://...)' lines goes in the show notes and is not read aloud."""
     head, body = path.read_text().split("\n\n", 1)
     ep = dict(l.split(": ", 1) for l in head.splitlines())
-    ep["slug"], items = path.stem, []
+    ep["slug"], items, sources = path.stem, [], None
     for n, l in enumerate(body.splitlines(), 1):
         l = l.strip()
         if not l:
             continue
-        if l.startswith("## "):
+        if l == "## Sources":
+            sources = []
+        elif sources is not None:
+            m = re.fullmatch(r"- \[(.+)\]\((https?://\S+)\)", l)
+            if not m:
+                sys.exit(f"{path.name}: can't read source line {n}: {l[:60]}")
+            sources.append(m.groups())
+        elif l.startswith("## "):
             items.append(("chapter", l[3:]))
         elif m := re.fullmatch(r"\[pause ([\d.]+)\]", l):
             items.append(("pause", float(m[1])))
@@ -38,7 +49,12 @@ def parse(path):
             items.append((m[1], m[2]))
         else:
             sys.exit(f"{path.name}: can't read body line {n}: {l[:60]}")
-    ep["items"] = items
+    for k in ("title", "date", "summary"):
+        if k not in ep:
+            sys.exit(f"{path.name}: missing {k}")
+    if not dt.datetime.fromisoformat(ep["date"]).tzinfo:
+        sys.exit(f"{path.name}: date needs a UTC offset")
+    ep["items"], ep["sources"] = items, sources or []
     ep["hash"] = hashlib.sha256(json.dumps([items, VOICES, SPEED, SAY]).encode()).hexdigest()[:12]
     return ep
 
@@ -105,7 +121,7 @@ class R2:
     def put(s, k, data, kind): s.c.put_object(Bucket=s.b, Key=k, Body=data, ContentType=kind)
 
 
-def feed(eps):
+def feed(eps, art):
     IT = "http://www.itunes.com/dtds/podcast-1.0.dtd"
     ET.register_namespace("itunes", IT)
     rss = ET.Element("rss", version="2.0"); ch = ET.SubElement(rss, "channel")
@@ -113,9 +129,15 @@ def feed(eps):
     add(ch, "title", "Vibecasts"); add(ch, "link", BASE); add(ch, "language", "en-us")
     add(ch, "description", "Company deep dives, written by Claude and read by synthetic voices.")
     add(ch, f"{{{IT}}}author", "Theo and Nora"); add(ch, f"{{{IT}}}block", "Yes"); add(ch, f"{{{IT}}}explicit", "false")
+    if art:
+        add(ch, f"{{{IT}}}image", href=f"{BASE}/{art}")
     for ep, m in sorted(eps, key=lambda x: x[0]["date"], reverse=True):
         i = add(ch, "item")
-        add(i, "title", ep["title"]); add(i, "description", ep["summary"])
+        add(i, "title", ep["title"])
+        notes = f"<p>{html.escape(ep['summary'])}</p>"
+        if ep["sources"]:
+            notes += "<p>Sources</p><ul>" + "".join(f'<li><a href="{html.escape(u)}">{html.escape(t)}</a></li>' for t, u in ep["sources"]) + "</ul>"
+        add(i, "description", notes)
         add(i, "guid", ep["slug"], isPermaLink="false")
         d = dt.datetime.fromisoformat(ep["date"]); add(i, "pubDate", email.utils.format_datetime(d))
         add(i, "enclosure", url=f"{BASE}/{m['key']}", length=str(m["bytes"]), type="audio/mpeg")
@@ -125,6 +147,12 @@ def feed(eps):
 
 
 def main():
+    if "--check" in sys.argv:
+        for path in sorted(SRC.glob("*.md")):
+            ep = parse(path)
+            words = sum(len(v.split()) for k, v in ep["items"] if k in VOICES)
+            print(f"{path.name}: ok, {words} words, about {words / 157:.0f} minutes, {len(ep['sources'])} sources")
+        return
     CACHE.mkdir(exist_ok=True)
     live = bool(E("R2_ACCOUNT_ID"))
     if live and (BASE.endswith(".invalid") or len(TOKEN) < 20):
@@ -139,7 +167,13 @@ def main():
             m = {"hash": ep["hash"], "key": f"{TOKEN}/{ep['slug']}-{ep['hash']}.mp3", "bytes": len(data), "seconds": secs}
             store.put(m["key"], data, "audio/mpeg"); store.put(mk, json.dumps(m).encode(), "application/json")
         done.append((ep, m))
-    store.put(f"{TOKEN}/feed.xml", feed(done), "application/rss+xml")
+    art = None
+    if (SRC / "cover.jpg").exists():
+        data = (SRC / "cover.jpg").read_bytes()
+        art = f"{TOKEN}/cover-{hashlib.sha256(data).hexdigest()[:12]}.jpg"
+        if store.get(art) is None:
+            store.put(art, data, "image/jpeg")
+    store.put(f"{TOKEN}/feed.xml", feed(done, art), "application/rss+xml")
     print(f"Feed updated with {len(done)} episode(s).")
 
 
