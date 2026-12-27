@@ -6,6 +6,8 @@ Without R2 settings it writes to ./out, for a local test. With them it uploads t
 Only episodes whose text changed are recorded again.
 If a finished MP3 sits next to a script with the same name (episode.md + episode.mp3),
 it is used as-is instead of recording: bring your own audio, from any voices or a microphone.
+A script with a "wait_until" time is recorded now but stays out of the feed until then, or until its MP3 arrives.
+Episodes older than KEEP_DAYS that are already published are left alone, so their MP3s can be deleted.
 """
 import datetime as dt, email.utils, hashlib, html, json, os, pathlib, re, subprocess, sys
 import xml.etree.ElementTree as ET
@@ -14,6 +16,7 @@ ROOT = pathlib.Path(__file__).parent
 CACHE = ROOT / ".cache"
 VOICES = {"THEO": "am_michael", "NORA": "af_heart"}
 SPEED, RATE = 1.05, 24000
+KEEP_DAYS = 30
 ARGS = [a for a in sys.argv[1:] if a != "--check"]
 SRC = pathlib.Path(ARGS[0] if ARGS else ROOT / "examples")
 SAY = {}
@@ -54,8 +57,9 @@ def parse(path):
     for k in ("title", "date", "summary"):
         if k not in ep:
             sys.exit(f"{path.name}: missing {k}")
-    if not dt.datetime.fromisoformat(ep["date"]).tzinfo:
-        sys.exit(f"{path.name}: date needs a UTC offset")
+    for k in ("date", "wait_until"):
+        if k in ep and not dt.datetime.fromisoformat(ep[k]).tzinfo:
+            sys.exit(f"{path.name}: {k} needs a UTC offset")
     ep["items"], ep["sources"] = items, sources or []
     ep["hash"] = hashlib.sha256(json.dumps([items, VOICES, SPEED, SAY]).encode()).hexdigest()[:12]
     return ep
@@ -159,14 +163,15 @@ def main():
     live = bool(E("R2_ACCOUNT_ID"))
     if live and (BASE.endswith(".invalid") or len(TOKEN) < 20):
         sys.exit("Set PUBLIC_BASE, and a FEED_TOKEN of at least 20 random characters.")
-    store, done = R2() if live else Local(), []
+    store, done, now = R2() if live else Local(), [], dt.datetime.now(dt.timezone.utc)
     for path in sorted(SRC.glob("*.md")):
         ep = parse(path); mk = f"{TOKEN}/{ep['slug']}.json"
         old = store.get(mk); m = json.loads(old) if old else None
         audio = path.with_suffix(".mp3")
         if audio.exists():  # bring your own audio: a finished MP3 next to the script wins
             ep["hash"] = hashlib.sha256(audio.read_bytes()).hexdigest()[:12]
-        if not m or m["hash"] != ep["hash"]:
+        settled = m and now - dt.datetime.fromisoformat(ep["date"]) > dt.timedelta(days=KEEP_DAYS)
+        if not settled and (not m or m["hash"] != ep["hash"]):
             if audio.exists():
                 print("Using", audio.name, flush=True)
                 data = audio.read_bytes()
@@ -177,6 +182,9 @@ def main():
                 tmp = ROOT / "episode.tmp.mp3"; secs = record(ep, tmp); data = tmp.read_bytes(); tmp.unlink()
             m = {"hash": ep["hash"], "key": f"{TOKEN}/{ep['slug']}-{ep['hash']}.mp3", "bytes": len(data), "seconds": secs}
             store.put(m["key"], data, "audio/mpeg"); store.put(mk, json.dumps(m).encode(), "application/json")
+        if "wait_until" in ep and not audio.exists() and now < dt.datetime.fromisoformat(ep["wait_until"]):
+            print(f"Holding {ep['slug']} until {ep['wait_until']}, or until {audio.name} arrives.", flush=True)
+            continue
         done.append((ep, m))
     art = None
     if (SRC / "cover.jpg").exists():

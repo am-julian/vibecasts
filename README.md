@@ -22,10 +22,18 @@ There is no paid voice service and no server. One Python file does the work, and
     ## Sources
     - [Where a fact came from](https://example.com)
 
-Sources go in the show notes and are not read aloud.
-
-Already have the audio? Put a finished MP3 next to the script with the same name (`episode.md` + `episode.mp3`) and the build uses it as-is instead of recording, whether it came from other voices or a microphone. The script still provides the title, summary, date and sources. `python build.py --check your-scripts` validates scripts without recording.
+Sources go in the show notes and are not read aloud. `python build.py --check your-scripts` validates scripts without recording.
 Put a square `cover.jpg` in the scripts folder to give the feed its art.
+
+## Bring your own audio
+
+Put a finished MP3 next to the script with the same name (`episode.md` + `episode.mp3`) and it is used as-is instead of
+recording, whether it came from other voices or a microphone. The script still provides the title, summary, date and sources.
+
+To give that audio time to arrive, add `wait_until: 2026-12-28T07:30:00-05:00` under the title. The Kokoro version is recorded
+as a backup but stays out of the feed until that time, so an episode is never lost. Run the build again after that time.
+
+Published episodes older than 30 days are never recorded again, so their MP3s can be deleted from the scripts folder.
 
 ## Try it locally
 
