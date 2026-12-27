@@ -1,2 +1,37 @@
-# vibecasts
-Turn a script into a podcast episode in your own private feed
+# Vibecasts
+
+Write a two-host script, get a podcast episode in your own private feed.
+
+    script.md  ->  Kokoro (open-source voices)  ->  MP3 with chapters  ->  Cloudflare R2  ->  RSS  ->  Overcast
+
+There is no paid voice service and no server. One Python file does the work, and GitHub Actions can run it on every push.
+
+## The script format
+
+    title: The lemonade stand, explained
+    date: 2026-12-27T17:00:00-05:00
+    summary: One line for the show notes.
+
+    ## Chapter name
+    THEO: A line.
+    NORA: Another line.
+    [pause 2]
+
+## Try it locally
+
+You need Python 3.10+, ffmpeg, and `kokoro-v1.0.onnx` and `voices-v1.0.bin` from the
+[kokoro-onnx releases](https://github.com/thewh1teagle/kokoro-onnx/releases/tag/model-files-v1.0) in `models/`.
+
+    pip install -r requirements.txt
+    python build.py examples
+
+The episode and feed land in `out/`.
+
+## Publish a feed
+
+Set `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`, `PUBLIC_BASE` (the bucket's public address) and
+`FEED_TOKEN` (20 or more random letters and digits), then run `python build.py your-scripts`.
+Subscribe to `PUBLIC_BASE/FEED_TOKEN/feed.xml` in any app that accepts a feed address.
+
+The feed is unlisted, not locked: anyone with the address can listen. Keep scripts and keys in a separate private repo.
+Only episodes whose text, voices or pronunciations changed are recorded again.
