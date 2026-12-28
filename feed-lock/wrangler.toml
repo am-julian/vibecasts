@@ -1,0 +1,12 @@
+name = "vibecasts-feed"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+
+[[r2_buckets]]
+binding = "BUCKET"
+bucket_name = "your-bucket-name"
+
+[vars]
+FEED_USER = "your-username"
+
+# Set the password with `npx wrangler secret put FEED_PASSWORD`. Never write it in this file.

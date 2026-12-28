@@ -54,5 +54,24 @@ Set `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`, `P
 `FEED_TOKEN` (20 or more random letters and digits), then run `python build.py your-scripts`.
 Subscribe to `PUBLIC_BASE/FEED_TOKEN/feed.xml` in any app that accepts a feed address.
 
-The feed is unlisted, not locked: anyone with the address can listen. Keep scripts and keys in a separate private repo.
+Keep scripts and keys in a separate private repo.
 Only episodes whose text, voices or pronunciations changed are recorded again.
+
+## Lock it with a password
+
+So far the feed is unlisted, not locked: it has no password, so anyone with the address can listen. `feed-lock/` is a small
+Cloudflare Worker that puts a username and password in front of the bucket. Overcast supports both. You need Node.js.
+
+1. In `feed-lock/wrangler.toml`, fill in your bucket name and a username.
+2. Deploy it and set a long random password. The feed stays closed until the password is set.
+
+       cd feed-lock
+       npx wrangler deploy
+       npx wrangler secret put FEED_PASSWORD
+
+3. In your podcast app, add the Worker's address followed by `/feed.xml`, with your username and password, and play an episode.
+4. Turn off the bucket's public `r2.dev` address in its Cloudflare settings. Until you do, the old address still works
+   without a password.
+
+Leave `PUBLIC_BASE` as the bucket's `https://pub-....r2.dev` address. The Worker swaps in its own address as it serves the feed.
+The cover art is the one file that loads without a password.
