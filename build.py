@@ -7,6 +7,8 @@ Only episodes whose text changed are recorded again.
 If a finished MP3 sits next to a script with the same name (episode.md + episode.mp3),
 it is used as-is instead of recording: bring your own audio, from any voices or a microphone.
 A script with a "wait_until" time is recorded now but stays out of the feed until then, or until its MP3 arrives.
+Audio can also be uploaded straight to storage by something else: a <slug>.json there without "made_by": "build"
+belongs to someone else, so it always wins, is never overwritten, and keeps its place in the feed without a script.
 Episodes older than KEEP_DAYS that are already published are left alone, so their MP3s can be deleted.
 """
 import datetime as dt, email.utils, hashlib, html, json, os, pathlib, re, subprocess, sys
@@ -127,7 +129,12 @@ class R2:
     def put(s, k, data, kind): s.c.put_object(Bucket=s.b, Key=k, Body=data, ContentType=kind)
 
 
-def feed(eps, art):
+def outside(m):
+    """True for audio that something other than this tool put in storage."""
+    return bool(m) and m.get("made_by") != "build"
+
+
+def feed(eps, art, extra=()):
     IT = "http://www.itunes.com/dtds/podcast-1.0.dtd"
     ET.register_namespace("itunes", IT)
     rss = ET.Element("rss", version="2.0"); ch = ET.SubElement(rss, "channel")
@@ -137,8 +144,9 @@ def feed(eps, art):
     add(ch, f"{{{IT}}}author", "Theo and Nora"); add(ch, f"{{{IT}}}block", "Yes"); add(ch, f"{{{IT}}}explicit", "false")
     if art:
         add(ch, f"{{{IT}}}image", href=f"{BASE}/{art}")
-    for ep, m in sorted(eps, key=lambda x: x[0]["date"], reverse=True):
-        i = add(ch, "item")
+    items = [(email.utils.parsedate_to_datetime(i.findtext("pubDate")), i) for i in extra]
+    for ep, m in eps:
+        i = ET.Element("item")
         add(i, "title", ep["title"])
         notes = f"<p>{html.escape(ep['summary'])}</p>"
         if ep["sources"]:
@@ -148,6 +156,8 @@ def feed(eps, art):
         d = dt.datetime.fromisoformat(ep["date"]); add(i, "pubDate", email.utils.format_datetime(d))
         add(i, "enclosure", url=f"{BASE}/{m['key']}", length=str(m["bytes"]), type="audio/mpeg")
         add(i, f"{{{IT}}}duration", str(m["seconds"]))
+        items.append((d, i))
+    ch.extend(i for _, i in sorted(items, key=lambda x: x[0], reverse=True))
     ET.indent(rss)
     return ET.tostring(rss, encoding="utf-8", xml_declaration=True)
 
@@ -166,11 +176,12 @@ def main():
     store, done, now = R2() if live else Local(), [], dt.datetime.now(dt.timezone.utc)
     for path in sorted(SRC.glob("*.md")):
         ep = parse(path); mk = f"{TOKEN}/{ep['slug']}.json"
-        old = store.get(mk); m = json.loads(old) if old else None
+        read = lambda: json.loads(store.get(mk) or "null")
+        m = read()
         audio = path.with_suffix(".mp3")
         if audio.exists():  # bring your own audio: a finished MP3 next to the script wins
             ep["hash"] = hashlib.sha256(audio.read_bytes()).hexdigest()[:12]
-        settled = m and now - dt.datetime.fromisoformat(ep["date"]) > dt.timedelta(days=KEEP_DAYS)
+        settled = (outside(m) and not audio.exists()) or m and now - dt.datetime.fromisoformat(ep["date"]) > dt.timedelta(days=KEEP_DAYS)
         if not settled and (not m or m["hash"] != ep["hash"]):
             if audio.exists():
                 print("Using", audio.name, flush=True)
@@ -180,9 +191,12 @@ def main():
             else:
                 print("Recording", ep["slug"], flush=True)
                 tmp = ROOT / "episode.tmp.mp3"; secs = record(ep, tmp); data = tmp.read_bytes(); tmp.unlink()
-            m = {"hash": ep["hash"], "key": f"{TOKEN}/{ep['slug']}-{ep['hash']}.mp3", "bytes": len(data), "seconds": secs}
+            theirs = read()  # recording takes a while, so look again
+            if outside(theirs) and not audio.exists():
+                done.append((ep, theirs)); continue
+            m = {"made_by": "build", "hash": ep["hash"], "key": f"{TOKEN}/{ep['slug']}-{ep['hash']}.mp3", "bytes": len(data), "seconds": secs}
             store.put(m["key"], data, "audio/mpeg"); store.put(mk, json.dumps(m).encode(), "application/json")
-        if "wait_until" in ep and not audio.exists() and now < dt.datetime.fromisoformat(ep["wait_until"]):
+        if "wait_until" in ep and not audio.exists() and not outside(m) and now < dt.datetime.fromisoformat(ep["wait_until"]):
             print(f"Holding {ep['slug']} until {ep['wait_until']}, or until {audio.name} arrives.", flush=True)
             continue
         done.append((ep, m))
@@ -192,8 +206,13 @@ def main():
         art = f"{TOKEN}/cover-{hashlib.sha256(data).hexdigest()[:12]}.jpg"
         if store.get(art) is None:
             store.put(art, data, "image/jpeg")
-    store.put(f"{TOKEN}/feed.xml", feed(done, art), "application/rss+xml")
-    print(f"Feed updated with {len(done)} episode(s).")
+    ours, extra, old = {p.stem for p in SRC.glob("*.md")}, [], store.get(f"{TOKEN}/feed.xml")
+    for i in ET.fromstring(old).iter("item") if old else ():
+        slug = i.findtext("guid") or ""
+        if slug not in ours and outside(json.loads(store.get(f"{TOKEN}/{slug}.json") or "null")):
+            extra.append(i)
+    store.put(f"{TOKEN}/feed.xml", feed(done, art, extra), "application/rss+xml")
+    print(f"Feed updated with {len(done) + len(extra)} episode(s).")
 
 
 if __name__ == "__main__":

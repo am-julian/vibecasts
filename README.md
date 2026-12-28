@@ -33,6 +33,9 @@ recording, whether it came from other voices or a microphone. The script still p
 To give that audio time to arrive, add `wait_until: 2026-12-28T07:30:00-05:00` under the title. The Kokoro version is recorded
 as a backup but stays out of the feed until that time, so an episode is never lost. Run the build again after that time.
 
+Another tool can also upload audio straight to the bucket: put the MP3 there, write `<slug>.json` beside it with `hash`, `key`,
+`bytes` and `seconds`, and add the item to `feed.xml`. Leave out `made_by`, and the build will never overwrite it.
+
 Published episodes older than 30 days are never recorded again, so their MP3s can be deleted from the scripts folder.
 
 ## Try it locally
